@@ -55,4 +55,21 @@ gcloud pubsub subscriptions create micromanager \
   --project=$project_id
 
 ```
+# Running OPA with our policies
 
+We'll be using the [Open Policy Agent](https://www.openpolicyagent.org/) docker image with policies located in a folder named _policy_. You can use your own policies as long as they match the schema used by Micromanager.
+
+```shell
+docker run -d \
+  -v $(pwd)/policy:/opt/opa/policy \
+  -p 8181:8181 \
+  openpolicyagent/opa \
+  run --server /opt/opa/policy
+```
+
+# Writing our application
+
+Now we'll write a python application that listens for Pub/Sub messages, and evaluates policies on resources we recognize. For the sake of simplicity we're using Google's _Application default credentials_, but we're defining them explicitly so its easy to replace with your preferred method of authenticating to Google's services.
+
+```python
+```
