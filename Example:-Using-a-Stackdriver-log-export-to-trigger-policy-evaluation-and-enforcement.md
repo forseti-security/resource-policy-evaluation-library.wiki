@@ -1,13 +1,29 @@
 # Configuring GCP resources
 
+This document will walk you through setting up a Stackdriver Log Export for your entire organization, filtering for AuditLog entries that create or update resources, and sending those log entries to a Pub/Sub topic. We will subscribe to that topic and evaluate each incoming log message and attempt to map it to a resource that *Micromanager* recognizes. If so, we'll evaluate it with micromanager and any configured policy engines.
+
+If you prefer to operate on a specific folder or project, the log export commands in this document should be altered appropriately.
+
+## Prerequisites
+
+This document assumes you have the [Google Cloud SDK](https://cloud.google.com/sdk/) installed, and the _gcloud_ binary in your _PATH_. We also assume that _gcloud_ is authenticated as a user (or serviceAccount) with appropriate permissions.
+
+We'll need to set some environment variables that will be used in later commands. We need the _Project ID_ of the Google project we'll be deploying cloud resources into. We also need the _Organization ID_ you wish to capture events from (See [Retrieving your Organization ID](https://cloud.google.com/resource-manager/docs/creating-managing-organization#retrieving_your_organization_id)).
+
+```shell
+# The project ID of the google project to deploy the cloud resources into
+project_id='my-project-id'
+organization_id='000000000000' # The numeric ID of the organization 
+```
+
 ## Setting up the Stackdriver log export
 
-Here we'll configure a log export to send specific logs to a pub/sub topic. In this example, we will export logs from the entire organization so we catch events from each project. We will filter for AuditLog entries where the _methodName_ contains the strings _.create_, _.update_, or _.insert_. You can tweak the export and filter to suit your needs.
+First, we'll configure a log export to send specific logs to a pub/sub topic. In this example, we will export logs from the entire organization so we catch events from each project. We will filter for AuditLog entries where the _methodName_ contains the strings _.create_, _.update_, or _.insert_. You can tweak the export and filter to suit your needs.
 
 ```bash
 gcloud beta logging sinks create micromanager-events \
-  pubsub.googleapis.com/projects/<my-project>/topics/micromanager-events
-  --organization=<your_org_id> \
+  pubsub.googleapis.com/projects/$project_id/topics/micromanager-events
+  --organization=$organization_id \
   --include-children \
   --log-filter='protoPayload.methodName: (".create" OR ".update" OR ".insert") protoPayload."@type"="type.googleapis.com/google.cloud.audit.AuditLog"'
 
@@ -23,7 +39,7 @@ gcloud pubsub topics create micromanager-events --project=<my-project>
 
 # Get the writer identity for the log export
 writer_id=$(gcloud logging sinks describe micromanager-events \
-  --project=<my-project-id> \
+  --project=$project_id \
   --format='value(writerIdentity)'
 )
 
@@ -31,12 +47,12 @@ writer_id=$(gcloud logging sinks describe micromanager-events \
 gcloud alpha pubsub topics add-iam-policy-binding micromanager-events \
   --member=$writer_id \
   --role=roles/pubsub.publisher \
-  --project=<my-project-id>
+  --project=$project_id
 
 # Create the subscription our application will use
 gcloud pubsub subscriptions create micromanager \
   --topic micromanager-events \
-  --project=<my-project-id>
+  --project=$project_id
 
 ```
 
