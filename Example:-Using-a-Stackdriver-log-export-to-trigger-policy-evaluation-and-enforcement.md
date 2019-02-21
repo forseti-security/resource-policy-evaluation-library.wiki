@@ -35,7 +35,7 @@ We now need to create the Pub/Sub topic and subscription, and add an IAM binding
 
 ```shell
 # Creating the topic
-gcloud pubsub topics create micromanager-events --project=<my-project>
+gcloud pubsub topics create micromanager-events --project=$project_id
 
 # Get the writer identity for the log export
 writer_id=$(gcloud logging sinks describe micromanager-events \
