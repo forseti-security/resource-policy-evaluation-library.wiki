@@ -69,7 +69,88 @@ docker run -d \
 
 # Writing our application
 
-Now we'll write a python application that listens for Pub/Sub messages, and evaluates policies on resources we recognize. For the sake of simplicity we're using Google's _Application default credentials_, but we're defining them explicitly so its easy to replace with your preferred method of authenticating to Google's services.
+Now we need to write a python application that listens for Pub/Sub messages, and evaluates policies on resources we recognize. For the sake of simplicity we're using Google's _Application default credentials_, but we're defining them explicitly so its easy to replace with your preferred method of authenticating to Google's services.
+
+## Translating the Stackdriver logs to a common format
+
+The Stackdriver AuditLogs contain all the data we need, but the format of the log varies between different google products. We need to write a function that translates these log messages to a uniform format that contains only the data needed to find the resource in Google's APIs. This turned out to be easier said than done:
 
 ```python
+class UnrecognizedResourceTypeError(Exception):
+    pass
+
+class ResourceTypeNotFoundError(Exception):
+    pass
+
+
+def log_to_resource(log_message, **kargs):
+    ''' Takes a Pub/Sub message and returns a resource if the resource type is
+    recognized and supported. Any keyword args will be passed to the resource
+    constructor  '''
+
+    map_log_messsge_to_resource_data = {
+            "gke_cluster": {
+                    "resource_name": "resource.labels.cluster_name",
+                    "resource_location": "resource.labels.location",
+                    "project_id": "resource.labels.project_id"
+            },
+            "cloudsql_database": {
+                    "resource_name": ["resource.labels.database_id", lambda x: x.split(':')[-1] ],
+                    "resource_location": "resource.labels.region",
+                    "project_id": "resource.labels.project_id"
+            },
+            "gcs_bucket": {
+                    "resource_name": "resource.labels.bucket_name",
+                    "resource_location": "resource.labels.location",
+                    "project_id": "resource.labels.project_id"
+            },
+            "bigquery_dataset": {
+                    "resource_name": "resource.labels.dataset_id",
+                    "project_id": "resource.labels.project_id"
+            },
+            "bigquery_resource": {
+                    "resource_name": "resource.labels",
+                    "project_id": "resource.labels.project_id"
+            },
+            "gce_instance": {
+                    "resource_name": ["protoPayload.resourceName", lambda x: x.split('/')[-1] ],
+                    "project_id": "resource.labels.project_id",
+                    "resource_location": "resource.labels.zone"
+            }
+    }
+
+    try:
+        m = json.loads(log_message)
+    except JSONDecodeError as e:
+        # If its not valid JSON, we can't proceed
+        raise e
+
+    resource_type = jmespath.search('resource.type', m)
+    if resource_type is None:
+        raise ResourceTypeNotFoundError()
+
+    def format_data(resource_type, m):
+        resource_data = {'resource_type': resource_type}
+
+        if resource_type not in map_log_messsge_to_resource_data:
+            raise UnrecognizedResourceTypeError()
+        resource_data_map = map_log_messsge_to_resource_data[resource_type]
+
+        for key in resource_data_map:
+            path = resource_data_map[key]
+
+            # Sometimes we need to parse a string to get the data we need so we
+            # support passing a function to parse the jmespath result before
+            # returning it
+            if isinstance(path, list):
+                path, func = path
+                resource_data[key] = func(jmespath.search(path, m))
+            else:
+                resource_data[key] = jmespath.search(path, m)
+
+        return resource_data
+
+    data = format_data(resource_type, m)
+
+    return Resource.factory('gcp', data, **kargs)
 ```
